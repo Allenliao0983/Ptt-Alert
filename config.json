@@ -1,0 +1,22 @@
+{
+  "board": "watch",
+  "pages": 1,
+  "rules": [
+    {
+      "name": "Grand Seiko 出售",
+      "all": ["[賣]"],
+      "any": ["grand seiko", "gs ", "sbga", "sbgn", "sbgx"],
+      "exclude": ["徵"]
+    },
+    {
+      "name": "Seiko 潛水錶",
+      "all": ["[賣]"],
+      "any": ["skx", "sbdc", "turtle", "samurai", "monster"]
+    },
+    {
+      "name": "預算內好貨",
+      "any": ["hamilton", "tissot", "oris", "longines"],
+      "all": ["[賣]"]
+    }
+  ]
+}
