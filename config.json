@@ -3,23 +3,20 @@
   "pages": 1,
   "rules": [
     {
-      "name": "測試",
-      "any": ["["]
-    },
-    {
-      "name": "Grand Seiko 出售",
+      "name": "OMEGA 登月錶",
       "all": ["[賣]"],
-      "any": ["grand seiko", "gs ", "sbga", "sbgn", "sbgx"],
-      "exclude": ["徵"]
+      "any": ["登月", "speedmaster", "超霸", "白登月", "moonwatch", "310.30", "311.30"],
+      "exclude": ["徵", "已售出"]
     },
     {
-      "name": "Seiko 潛水錶",
-      "all": ["[賣]"],
-      "any": ["skx", "sbdc", "turtle", "samurai", "monster"]
+      "name": "OMEGA 其他",
+      "all": ["omega", "歐米茄", "歐美茄"],
+      "any": ["skx", "sbdc", "turtle", "samurai", "monster"],
+      "exclude": ["徵", "已售出"]
     },
     {
-      "name": "預算內好貨",
-      "any": ["hamilton", "tissot", "oris", "longines"],
+      "name": "Seiko武士刀",
+      "any": ["ananta", "srq005", "saek009", "srq017"],
       "all": ["[賣]"]
     }
   ]
