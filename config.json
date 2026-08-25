@@ -5,19 +5,20 @@
     {
       "name": "OMEGA 登月錶",
       "all": ["[賣]"],
-      "any": ["登月", "speedmaster", "超霸", "白登月", "moonwatch", "310.30", "311.30"],
+      "any": ["登月", "speedmaster", "超霸", "moonwatch", "310.30", "311.30"],
       "exclude": ["徵", "已售出"]
     },
     {
       "name": "OMEGA 其他",
-      "all": ["omega", "歐米茄", "歐美茄"],
-      "any": ["skx", "sbdc", "turtle", "samurai", "monster"],
+      "all": ["[賣]"],
+      "any": ["omega", "歐米茄", "歐美茄"],
       "exclude": ["徵", "已售出"]
     },
     {
       "name": "Seiko武士刀",
       "any": ["ananta", "srq005", "saek009", "srq017"],
       "all": ["[賣]"]
+      "exclude": ["徵", "已售出"]
     }
   ]
 }
