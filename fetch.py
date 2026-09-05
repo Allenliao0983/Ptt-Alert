@@ -25,32 +25,70 @@ HEADERS = {
 }
 COOKIES = {"over18": "1"}
 
+RETRIES = 3
+BACKOFF = [5, 15]      # 第 1、2 次失敗後各等幾秒
 
-def load_json(path, default):
-    if path.exists():
+
+def load_config():
+    """讀設定檔。語法錯誤要大聲喊，不能安靜地當成沒規則。"""
+    if not CONFIG_PATH.exists():
+        sys.exit("[error] 找不到 config.json")
+    try:
+        cfg = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as e:
+        sys.exit(f"[error] config.json 語法錯誤（第 {e.lineno} 行）：{e.msg}")
+
+    rules = cfg.get("rules", [])
+    if not rules:
+        sys.exit("[error] config.json 裡沒有任何規則，不會有通知")
+
+    for i, r in enumerate(rules):
+        if not (r.get("any") or r.get("all")):
+            sys.exit(f"[error] 第 {i+1} 條規則（{r.get('name','未命名')}）沒有 any 也沒有 all")
+    print(f"設定讀取成功，共 {len(rules)} 條規則：" +
+          "、".join(r.get("name", "未命名") for r in rules))
+    return cfg
+
+
+def load_seen():
+    if SEEN_PATH.exists():
         try:
-            return json.loads(path.read_text(encoding="utf-8"))
+            return set(json.loads(SEEN_PATH.read_text(encoding="utf-8")).get("ids", []))
         except json.JSONDecodeError:
-            return default
-    return default
+            print("[warn] seen.json 損毀，視為全新開始", file=sys.stderr)
+    return set()
+
+
+def get_with_retry(url):
+    """PTT 偶爾會直接掐斷連線，重試幾次再放棄。"""
+    last = None
+    for attempt in range(RETRIES):
+        try:
+            resp = requests.get(url, headers=HEADERS, cookies=COOKIES, timeout=20)
+            resp.raise_for_status()
+            return resp
+        except requests.RequestException as e:
+            last = e
+            if attempt < RETRIES - 1:
+                wait = BACKOFF[attempt]
+                print(f"[warn] 第 {attempt+1} 次連線失敗，{wait} 秒後重試：{e}", file=sys.stderr)
+                time.sleep(wait)
+    raise last
 
 
 def fetch_index(board, pages=1):
-    """抓最新 N 頁的文章列表。pages=1 就是首頁(最新約 20 篇)。"""
     posts = []
     url = f"{BASE}/bbs/{board}/index.html"
 
     for _ in range(pages):
-        resp = requests.get(url, headers=HEADERS, cookies=COOKIES, timeout=15)
-        resp.raise_for_status()
+        resp = get_with_retry(url)
         soup = BeautifulSoup(resp.text, "html.parser")
 
         for ent in soup.select("div.r-ent"):
             a = ent.select_one("div.title a")
             if not a:          # 已刪除的文章沒有連結
                 continue
-            href = a["href"]
-            m = re.search(r"(M\.\d+\.A\.[0-9A-Z]+)", href)
+            m = re.search(r"(M\.\d+\.A\.[0-9A-Z]+)", a["href"])
             if not m:
                 continue
             author_el = ent.select_one("div.author")
@@ -58,28 +96,21 @@ def fetch_index(board, pages=1):
             posts.append({
                 "id": m.group(1),
                 "title": a.get_text(strip=True),
-                "url": BASE + href,
+                "url": BASE + a["href"],
                 "author": author_el.get_text(strip=True) if author_el else "",
                 "date": date_el.get_text(strip=True) if date_el else "",
             })
 
-        # 往前一頁（「‹ 上頁」按鈕）
         prev = soup.select_one("a.btn.wide:-soup-contains('上頁')")
         if not prev:
             break
         url = BASE + prev["href"]
-        time.sleep(1)          # 對 PTT 客氣一點
+        time.sleep(1)
 
     return posts
 
 
 def match(title, rule):
-    """
-    any     : 命中其中一個就算(必填)
-    all     : 這些全部都要出現(選填)
-    exclude : 出現任一個就排除(選填)
-    大小寫不敏感。
-    """
     t = title.lower()
     anys = [k.lower() for k in rule.get("any", [])]
     alls = [k.lower() for k in rule.get("all", [])]
@@ -97,12 +128,7 @@ def match(title, rule):
 def send_telegram(token, chat_id, text):
     r = requests.post(
         f"https://api.telegram.org/bot{token}/sendMessage",
-        json={
-            "chat_id": chat_id,
-            "text": text,
-            "parse_mode": "HTML",
-            "disable_web_page_preview": False,
-        },
+        json={"chat_id": chat_id, "text": text, "parse_mode": "HTML"},
         timeout=15,
     )
     if not r.ok:
@@ -114,18 +140,24 @@ def main():
     token = os.environ.get("TELEGRAM_BOT_TOKEN")
     chat_id = os.environ.get("TELEGRAM_CHAT_ID")
     if not token or not chat_id:
-        sys.exit("缺少 TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID 環境變數")
+        sys.exit("[error] 缺少 TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID")
 
-    cfg = load_json(CONFIG_PATH, {})
+    cfg = load_config()
     board = cfg.get("board", "watch")
     pages = int(cfg.get("pages", 1))
-    rules = cfg.get("rules", [])
+    rules = cfg["rules"]
 
-    seen_data = load_json(SEEN_PATH, {"ids": []})
-    seen = set(seen_data.get("ids", []))
-    first_run = len(seen) == 0
+    seen = load_seen()
+    first_run = not seen
 
-    posts = fetch_index(board, pages)
+    try:
+        posts = fetch_index(board, pages)
+    except requests.RequestException as e:
+        # PTT 連不上是暫時性的，10 分鐘後排程會再跑一次。
+        # 這裡正常退出，避免每次網路打嗝都寄一封失敗通知信給你。
+        print(f"[warn] PTT 連線失敗，本輪跳過：{e}", file=sys.stderr)
+        return
+
     print(f"抓到 {len(posts)} 篇（{board}），已看過 {len(seen)} 筆")
 
     hits = []
@@ -138,22 +170,18 @@ def main():
                 break
 
     if first_run:
-        # 第一次執行只建立基準，不轟炸通知
         print(f"首次執行：標記 {len(posts)} 篇為已讀，不發送通知")
-        hits = []
     else:
         for rule_name, p in hits:
-            msg = (
-                f"🔔 <b>{rule_name}</b>\n"
-                f"{p['title']}\n"
-                f"<i>{p['author']} · {p['date']}</i>\n"
-                f"{p['url']}"
-            )
+            msg = (f"🔔 <b>{rule_name}</b>\n"
+                   f"{p['title']}\n"
+                   f"<i>{p['author']} · {p['date']}</i>\n"
+                   f"{p['url']}")
             send_telegram(token, chat_id, msg)
             time.sleep(0.5)
-        print(f"發送 {len(hits)} 則通知")
+        print(f"新文章 {len([p for p in posts if p['id'] not in seen])} 篇，"
+              f"命中 {len(hits)} 篇，已發送通知")
 
-    # 更新已讀清單，只保留最近 800 筆
     seen.update(p["id"] for p in posts)
     SEEN_PATH.write_text(
         json.dumps({"ids": sorted(seen)[-800:]}, ensure_ascii=False, indent=1),
