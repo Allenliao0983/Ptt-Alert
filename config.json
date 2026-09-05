@@ -16,9 +16,9 @@
     },
     {
       "name": "Seiko武士刀",
-      "any": ["ananta", "srq005", "saek009", "srq017"],
-      "all": ["[賣]"]
-      "exclude": ["徵", "已售出"],
+      "any": ["ananta", "srq005", "saek009", "srq017", "武士刀"],
+      "all": ["[賣]"],
+      "exclude": ["徵", "已售出"]
     }
   ]
 }
