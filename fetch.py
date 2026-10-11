@@ -14,7 +14,10 @@ from pathlib import Path
 import requests
 from bs4 import BeautifulSoup
 
-BASE = "https://www.ptt.cc"
+# PTT 本站封鎖雲端機房 IP（GitHub Actions 跑在 Azure 上），直接抓會 403。
+# 改抓第三方鏡像 pttweb.cc，文章 ID 與原站相同，連結仍指回 PTT 本站。
+BASE = "https://www.pttweb.cc"
+PTT_BASE = "https://www.ptt.cc"
 ROOT = Path(__file__).parent
 CONFIG_PATH = ROOT / "config.json"
 SEEN_PATH = ROOT / "seen.json"
@@ -76,36 +79,52 @@ def get_with_retry(url):
     raise last
 
 
+def clean_title(raw):
+    """
+    pttweb 的連結文字是「完整標題 + 去掉標籤的同一句」，例如
+    「[賣錶] XX XX」或「Re: [心得] YY Re: YY」。這裡還原成一份。
+    """
+    t = " ".join(raw.split())
+    words = t.split(" ")
+    for i in range(len(words) - 1, 0, -1):
+        left, right = " ".join(words[:i]), " ".join(words[i:])
+        # 把 left 的 [標籤] 拿掉後，應該就等於 right
+        stripped = left
+        a, b = stripped.find("["), stripped.find("]")
+        if 0 <= a < b:
+            stripped = (stripped[:a] + stripped[b + 1:])
+        if " ".join(stripped.split()) == right:
+            return left
+    return t
+
+
 def fetch_index(board, pages=1):
+    """抓看板最新文章列表。pages 參數保留但鏡像站首頁已含數十篇，通常用不到。"""
+    resp = get_with_retry(f"{BASE}/bbs/{board}")
+    soup = BeautifulSoup(resp.text, "html.parser")
+
     posts = []
-    url = f"{BASE}/bbs/{board}/index.html"
+    seen_ids = set()
+    pattern = re.compile(rf"^/bbs/{re.escape(board)}/(M\.\d+\.A\.[0-9A-Z]+)$")
 
-    for _ in range(pages):
-        resp = get_with_retry(url)
-        soup = BeautifulSoup(resp.text, "html.parser")
-
-        for ent in soup.select("div.r-ent"):
-            a = ent.select_one("div.title a")
-            if not a:          # 已刪除的文章沒有連結
-                continue
-            m = re.search(r"(M\.\d+\.A\.[0-9A-Z]+)", a["href"])
-            if not m:
-                continue
-            author_el = ent.select_one("div.author")
-            date_el = ent.select_one("div.date")
-            posts.append({
-                "id": m.group(1),
-                "title": a.get_text(strip=True),
-                "url": BASE + a["href"],
-                "author": author_el.get_text(strip=True) if author_el else "",
-                "date": date_el.get_text(strip=True) if date_el else "",
-            })
-
-        prev = soup.select_one("a.btn.wide:-soup-contains('上頁')")
-        if not prev:
-            break
-        url = BASE + prev["href"]
-        time.sleep(1)
+    for a in soup.find_all("a", href=True):
+        m = pattern.match(a["href"])
+        if not m:
+            continue
+        aid = m.group(1)
+        if aid in seen_ids:        # 同一篇可能有縮圖連結重複出現
+            continue
+        title = clean_title(a.get_text(" ", strip=True))
+        if not title:
+            continue
+        seen_ids.add(aid)
+        posts.append({
+            "id": aid,
+            "title": title,
+            "url": f"{PTT_BASE}/bbs/{board}/{aid}.html",
+            "author": "",
+            "date": "",
+        })
 
     return posts
 
@@ -173,10 +192,11 @@ def main():
         print(f"首次執行：標記 {len(posts)} 篇為已讀，不發送通知")
     else:
         for rule_name, p in hits:
+            meta = " · ".join(x for x in (p["author"], p["date"]) if x)
             msg = (f"🔔 <b>{rule_name}</b>\n"
                    f"{p['title']}\n"
-                   f"<i>{p['author']} · {p['date']}</i>\n"
-                   f"{p['url']}")
+                   + (f"<i>{meta}</i>\n" if meta else "")
+                   + p["url"])
             send_telegram(token, chat_id, msg)
             time.sleep(0.5)
         print(f"新文章 {len([p for p in posts if p['id'] not in seen])} 篇，"
