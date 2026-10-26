@@ -9,6 +9,7 @@ import os
 import re
 import sys
 import time
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import requests
@@ -18,6 +19,10 @@ from bs4 import BeautifulSoup
 # 改抓第三方鏡像 pttweb.cc，文章 ID 與原站相同，連結仍指回 PTT 本站。
 BASE = "https://www.pttweb.cc"
 PTT_BASE = "https://www.ptt.cc"
+# 看板列表的候選路徑，依序嘗試。/page 是仿 PTT 的分頁檢視（完整、依時間排序），
+# 首頁 /bbs/<board> 可能帶有篩選或改以熱度排序，當備援用。
+BOARD_PATHS = ["/bbs/{board}/page", "/bbs/{board}"]
+TPE = timezone(timedelta(hours=8))
 ROOT = Path(__file__).parent
 CONFIG_PATH = ROOT / "config.json"
 SEEN_PATH = ROOT / "seen.json"
@@ -63,7 +68,7 @@ def load_seen():
 
 
 def get_with_retry(url):
-    """PTT 偶爾會直接掐斷連線，重試幾次再放棄。"""
+    """對方偶爾會掐斷連線，重試幾次再放棄。"""
     last = None
     for attempt in range(RETRIES):
         try:
@@ -98,20 +103,17 @@ def clean_title(raw):
     return t
 
 
-def fetch_index(board, pages=1):
-    """抓看板最新文章列表。pages 參數保留但鏡像站首頁已含數十篇，通常用不到。"""
-    resp = get_with_retry(f"{BASE}/bbs/{board}")
-    soup = BeautifulSoup(resp.text, "html.parser")
+def parse_list(html, board):
+    """從列表頁 HTML 取出文章。文章 ID 內含發文時間戳，用它排序與顯示日期。"""
+    soup = BeautifulSoup(html, "html.parser")
+    pattern = re.compile(rf"^/bbs/{re.escape(board)}/(M\.(\d+)\.A\.[0-9A-Z]+)$")
 
-    posts = []
-    seen_ids = set()
-    pattern = re.compile(rf"^/bbs/{re.escape(board)}/(M\.\d+\.A\.[0-9A-Z]+)$")
-
+    posts, seen_ids = [], set()
     for a in soup.find_all("a", href=True):
         m = pattern.match(a["href"])
         if not m:
             continue
-        aid = m.group(1)
+        aid, epoch = m.group(1), int(m.group(2))
         if aid in seen_ids:        # 同一篇可能有縮圖連結重複出現
             continue
         title = clean_title(a.get_text(" ", strip=True))
@@ -120,13 +122,35 @@ def fetch_index(board, pages=1):
         seen_ids.add(aid)
         posts.append({
             "id": aid,
+            "ts": epoch,
             "title": title,
             "url": f"{PTT_BASE}/bbs/{board}/{aid}.html",
             "author": "",
-            "date": "",
+            "date": datetime.fromtimestamp(epoch, TPE).strftime("%m/%d %H:%M"),
         })
 
+    posts.sort(key=lambda p: p["ts"], reverse=True)
     return posts
+
+
+def fetch_index(board, pages=1):
+    """依序嘗試候選路徑，第一個抓到文章的就用。"""
+    last_err = None
+    for tmpl in BOARD_PATHS:
+        url = BASE + tmpl.format(board=board)
+        try:
+            posts = parse_list(get_with_retry(url).text, board)
+        except requests.RequestException as e:
+            last_err = e
+            print(f"[warn] {url} 取得失敗：{e}", file=sys.stderr)
+            continue
+        if posts:
+            print(f"來源 {url}：取得 {len(posts)} 篇")
+            return posts
+        print(f"[warn] {url} 解析不到任何文章，改試下一個來源", file=sys.stderr)
+    if last_err:
+        raise last_err
+    return []
 
 
 def match(title, rule):
@@ -172,12 +196,20 @@ def main():
     try:
         posts = fetch_index(board, pages)
     except requests.RequestException as e:
-        # PTT 連不上是暫時性的，10 分鐘後排程會再跑一次。
+        # 連不上通常是暫時性的，10 分鐘後排程會再跑一次。
         # 這裡正常退出，避免每次網路打嗝都寄一封失敗通知信給你。
-        print(f"[warn] PTT 連線失敗，本輪跳過：{e}", file=sys.stderr)
+        print(f"[warn] 連線失敗，本輪跳過：{e}", file=sys.stderr)
         return
 
     print(f"抓到 {len(posts)} 篇（{board}），已看過 {len(seen)} 筆")
+
+    # 診斷用：印出最新幾篇「程式實際看到的標題」。
+    # 若這裡缺了你在 PTT 上看得到的新文，問題在抓取來源；
+    # 若有這些文卻沒通知，問題在 config.json 的規則。
+    print("最新文章（標題為程式實際用來比對的內容）：")
+    for p in posts[:8]:
+        flag = "已讀" if p["id"] in seen else "新"
+        print(f"  [{flag}] {p['date']}  {p['title']}")
 
     hits = []
     for p in posts:
