@@ -1,24 +1,11 @@
 {
-  "board": "watch",
+  "board": "Drama-Ticket",
   "pages": 1,
   "rules": [
     {
-      "name": "OMEGA 登月錶",
-      "all": ["[賣"],
-      "any": ["登月", "speedmaster", "超霸", "moonwatch", "310.30", "311.30"],
-      "exclude": ["徵", "已售出"]
-    },
-    {
-      "name": "OMEGA 其他",
-      "all": ["[賣"],
-      "any": ["omega", "歐米茄", "歐美茄"],
-      "exclude": ["徵", "已售出"]
-    },
-    {
-      "name": "Seiko武士刀",
-      "any": ["ananta", "srq005", "saek009", "srq017", "武士刀"],
-      "all": ["[賣"],
-      "exclude": ["徵", "已售出"]
+      "name": "冰球樂團",
+      "any": ["冰球", "我很抱歉", "icyball"],
+      "exclude": ["已售", "徵", "售出"]
     }
   ]
 }
